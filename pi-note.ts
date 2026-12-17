@@ -38,7 +38,6 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { readFileSync } from "node:fs";
-import { noteTitleLine } from "./shared/session-tab-title";
 
 // ----- types ---------------------------------------------------------------
 
@@ -390,7 +389,14 @@ export default function (pi: ExtensionAPI) {
     return `[${n.prefix}]${time ? ` ${time}` : ""} · ${snippet}${src}`;
   }
 
-  /** Refresh the tab title through tab-title-status, keeping its emoji and fallback format. */
+  /** First visible line of a note, without control characters, so it cannot inject escape sequences into a terminal title. */
+  function noteTitleLine(text: string | undefined): string | undefined {
+    if (!text) return undefined;
+    const line = text.split(/\r?\n/, 1)[0]?.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+    return line || undefined;
+  }
+
+  /** Publish the note's first line for extensions that render a terminal title. */
   function refreshTabTitle(ctx: ExtensionContext, text?: string): void {
     pi.events.emit("pi-note:title", { note: noteTitleLine(text) });
   }

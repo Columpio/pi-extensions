@@ -1,0 +1,14 @@
+{
+  "name": "harness-retro",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Explyt user extension: reviews finished Explyt sessions in the background and improves skills, AGENTS.md and global rules, workflows and MCP servers. Adapted from agentic-retro (MIT).",
+  "type": "module",
+  "license": "MIT",
+  "pi": {
+    "extensions": ["./index.ts"]
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  }
+}

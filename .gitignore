@@ -5,8 +5,27 @@
 node_modules/
 npm-debug.log*
 
-# Local pi-failover configuration (may contain provider or API-key settings)
-failover.yaml
-failover.yml
-pi-failover/failover.yaml
-pi-failover/failover.yml
+# Python environment, downloaded models, caches and logs of the local TTS server
+.venv/
+__pycache__/
+*.pyc
+privateer-speak/server/.models/
+*.log
+
+# Model index the `silero` package downloads at run time (CC BY-NC-SA, not ours to redistribute)
+privateer-speak/server/latest_silero_models.yml
+
+# Machine-specific launcher and stray shell output
+privateer-speak/server/start-silero-hidden.vbs
+privateer-speak/npx
+
+# Anything that can hold a key
+.env
+.env.*
+*.key
+
+# Copies the agent keeps while an extension is being edited or switched off
+*.bak
+*.bak/
+*.off
+*.off/

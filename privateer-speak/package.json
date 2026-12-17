@@ -1,0 +1,75 @@
+{
+  "name": "privateer-speak",
+  "version": "0.8.0",
+  "description": "Voice for Pi coding agents — /speak reads each turn's answer aloud (per-chat toggle, /speak settings menu), through pluggable providers: a local Silero server with auto-spawn, local OS voices, or any OpenAI-compatible endpoint.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Patrick (zahnno)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/privateer-agent/privateer-speak.git"
+  },
+  "homepage": "https://github.com/privateer-agent/privateer-speak",
+  "keywords": [
+    "pi-package",
+    "pi",
+    "pi-extension",
+    "tts",
+    "stt",
+    "text-to-speech",
+    "speech-to-text",
+    "voice-input",
+    "dictation",
+    "speech",
+    "voice",
+    "accessibility",
+    "openai-compatible"
+  ],
+  "pi": {
+    "extensions": [
+      "./extensions/pi-speak.ts"
+    ]
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./registry": "./src/registry.ts",
+    "./types": "./src/types.ts",
+    "./config": "./src/config.ts",
+    "./distill": "./src/distill.ts",
+    "./playback": "./src/playback.ts",
+    "./extension": "./src/extension.ts"
+  },
+  "files": [
+    "src",
+    "extensions",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "for f in tests/*.test.ts; do node --import tsx --test \"$f\" || exit 1; done"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": ">=0.80.0",
+    "@earendil-works/pi-tui": ">=0.80.0"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    },
+    "@earendil-works/pi-tui": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "tsx": "^4.16.0",
+    "typescript": "^5.5.0"
+  }
+}
