@@ -3,8 +3,8 @@
  *
  * Shows scoped models with the Artificial Analysis Intelligence Index and input modalities.
  * Also registers the virtual model `router/auto`: on every user request it
- * routes to the highest-AA healthy model+reasoning, and on retry after an
- * error to the next healthy one (skipping the failed model). Select it via
+ * routes to the highest-AA healthy model+reasoning, and after a model error
+ * to the next healthy one (skipping the failed model). Select it via
  * /model → router/auto.
  *
  * Press Enter on a row to switch to that model.
@@ -20,7 +20,7 @@
 
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, ModelRoute, ModelRouteRequest, Theme } from "@earendil-works/pi-coding-agent";
 import { SettingsManager, getAgentDir } from "@earendil-works/pi-coding-agent";
-import { getSupportedThinkingLevels, type Api, type Model } from "@earendil-works/pi-ai";
+import { getSupportedThinkingLevels, isContextOverflow, type Api, type Model } from "@earendil-works/pi-ai";
 import { truncateToWidth, matchesKey, visibleWidth, Key } from "@earendil-works/pi-tui";
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, type Dirent } from "fs";
 import { join } from "path";
@@ -731,8 +731,22 @@ function tierHasRecentError(provider: string, modelId: string, errors: RecentMod
 	});
 }
 
+function noModelErrors(): RecentModelErrors {
+	return { models: new Set(), subProviders: new Set(), normalizedModels: new Set() };
+}
+
+function recordModelError(errored: RecentModelErrors, provider: string, model: string, errorMessage: string | undefined): void {
+	const key = modelKey(provider, model);
+	errored.models.add(key);
+	errored.normalizedModels.add(`${provider}/${key.slice(provider.length + 1).toLowerCase().replace(/\./g, "-")}`);
+	if (errorMessage?.includes(CAPACITY_ERROR_MARKER)) {
+		const sub = subProviderKey(provider, model);
+		if (sub) errored.subProviders.add(sub);
+	}
+}
+
 function collectRecentModelErrors(now: number): RecentModelErrors {
-	const errored: RecentModelErrors = { models: new Set(), subProviders: new Set(), normalizedModels: new Set() };
+	const errored = noModelErrors();
 	const cutoff = now - ERROR_WINDOW_MS;
 
 	const scanDir = (dir: string, depth: number): void => {
@@ -765,15 +779,7 @@ function collectRecentModelErrors(now: number): RecentModelErrors {
 					const ts = typeof msg.timestamp === "number" ? msg.timestamp : Date.parse(record.timestamp ?? "");
 					if (!(ts >= cutoff)) continue;
 					if (typeof msg.provider === "string" && typeof msg.model === "string") {
-						const key = modelKey(msg.provider, msg.model);
-						errored.models.add(key);
-						errored.normalizedModels.add(
-							`${msg.provider}/${key.slice(msg.provider.length + 1).toLowerCase().replace(/\./g, "-")}`,
-						);
-						if (msg.errorMessage?.includes(CAPACITY_ERROR_MARKER)) {
-							const sub = subProviderKey(msg.provider, msg.model);
-							if (sub) errored.subProviders.add(sub);
-						}
+						recordModelError(errored, msg.provider, msg.model, msg.errorMessage);
 					}
 				}
 			} catch { /* unreadable session file — skip */ }
@@ -1195,11 +1201,15 @@ function getCatalogIds(ctx: ExtensionContext): Set<string> {
 // Picks the top-ranked healthy model per request, using the same ranking and
 // recent-error highlighting as the table:
 //   - user request  → highest-AA row that is not red
-//   - retry         → same, also excluding the model that just failed
+//   - retry         → same, also excluding the models that failed in this run
 //   - continuation  → stay on the previous model (prompt cache)
 // Every user message re-evaluates from the top, so a top model that has
 // recovered (its errors aged past the 1-hour window) is picked again.
 // Falls back to the previous model, then the top row regardless of errors.
+//
+// The agent itself retries only the errors it takes for transient. After any
+// other model error the run would end, so the extension drops the failed
+// response and asks for one more request, which goes to the next model.
 //
 
 /** Cached ranked rows + errors, refreshed every route call with the AA cache. */
@@ -1238,25 +1248,43 @@ function updateAutoStatus(ctx: ExtensionContext, model: Model<Api>, level: strin
 	ctx.ui.setStatus(FALLBACK_STATUS_KEY, `⚠ fallback ${getSlug(model)} · ${level}`);
 }
 
-function routeAutoModel(request: ModelRouteRequest, ctx: ExtensionContext): ModelRoute {
-	// Tool follow-ups stay on the model that handled the turn (prompt cache).
-	if ((request.reason === "continuation" || request.reason === "direct") && request.previous) {
-		updateAutoStatus(ctx, request.previous.model, request.previous.thinkingLevel ?? request.thinkingLevel);
-		return { model: request.previous.model, thinkingLevel: request.previous.thinkingLevel ?? request.thinkingLevel };
+function isAutoModel(provider: string, id: string): boolean {
+	return provider === "router" && id === "auto";
+}
+
+/** Models that failed since the run started; router/auto keeps off them until the next user message. */
+interface RunFailures {
+	errors: RecentModelErrors;
+	/** Id of the model whose failure has not been answered with another model yet. */
+	latest?: string;
+}
+
+/** The best row to try next: a healthy one first, then any whose model has not failed in this run. */
+function pickRow(snapshot: RankedSnapshot, failed: RecentModelErrors): ModelRow | undefined {
+	const untried = snapshot.rows.filter((r) => !failed.models.has(modelKey(r.provider, r.modelId)));
+	return untried.find((r) => isHealthy(r, snapshot.errors) && isHealthy(r, failed)) ?? untried[0];
+}
+
+function routeAutoModel(request: ModelRouteRequest, ctx: ExtensionContext, run: RunFailures): ModelRoute {
+	const previous = request.previous;
+	const previousFailed = previous !== undefined && run.errors.models.has(modelKey(previous.model.provider, previous.model.id));
+	// Tool follow-ups stay on the model that handled the turn (prompt cache), unless it has failed since.
+	if ((request.reason === "continuation" || request.reason === "direct") && previous && !previousFailed) {
+		updateAutoStatus(ctx, previous.model, previous.thinkingLevel ?? request.thinkingLevel);
+		return { model: previous.model, thinkingLevel: previous.thinkingLevel ?? request.thinkingLevel };
 	}
 
-	const failedKey = request.failed ? modelKey(request.failed.model.provider, request.failed.model.id) : undefined;
 	const snapshot = loadRankedSnapshot(ctx);
 
 	if (snapshot) {
-		const healthy = snapshot.rows.find((r) => isHealthy(r, snapshot.errors) && modelKey(r.provider, r.modelId) !== failedKey);
-		const pick = healthy ?? snapshot.rows.find((r) => modelKey(r.provider, r.modelId) !== failedKey) ?? snapshot.rows[0];
+		const pick = pickRow(snapshot, run.errors) ?? snapshot.rows[0];
 		const model = ctx.modelRegistry.find(pick.provider, pick.modelId);
 		if (model) {
 			updateAutoStatus(ctx, model, pick.reasoning);
-			if (ctx.hasUI && request.reason === "retry" && request.failed) {
-				ctx.ui.notify(`Fallback: ${request.failed.model.id} → ${pick.slug} (${pick.reasoning})`, "warning");
+			if (ctx.hasUI && run.latest) {
+				ctx.ui.notify(`Fallback: ${run.latest} → ${pick.slug} (${pick.reasoning})`, "warning");
 			}
+			run.latest = undefined;
 			return { model, thinkingLevel: pick.reasoning as ModelRoute["thinkingLevel"] };
 		}
 	}
@@ -1302,6 +1330,8 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
+	const run: RunFailures = { errors: noModelErrors() };
+
 	pi.registerVirtualModel({
 		provider: "router",
 		id: "auto",
@@ -1310,13 +1340,39 @@ export default function (pi: ExtensionAPI) {
 		// meaningless here; "off"-only also hides the status bar's thinking item
 		// for router/auto (it would show this formal level, not the routed one).
 		thinkingLevels: ["off"],
-		route: (request, ctx) => routeAutoModel(request, ctx),
+		route: (request, ctx) => routeAutoModel(request, ctx, run),
+	});
+
+	pi.on("before_agent_start", () => {
+		run.errors = noModelErrors();
+		run.latest = undefined;
+	});
+	pi.on("message_end", (event) => {
+		const message = event.message;
+		// A request that could not be routed names router/auto itself; no model failed then.
+		if (message.role !== "assistant" || message.stopReason !== "error" || isAutoModel(message.provider, message.model)) return;
+		recordModelError(run.errors, message.provider, message.model, message.errorMessage);
+		run.latest = message.model;
+	});
+	pi.on("agent_before_settle", (event, ctx) => {
+		if (!ctx.model || !isAutoModel(ctx.model.provider, ctx.model.id)) return;
+		const last = event.context.contextEntries.findLast((entry) => entry.messages.length > 0);
+		const message = last?.messages.at(-1);
+		if (!last || message?.role !== "assistant" || message.stopReason !== "error") return;
+		// A context overflow is the agent's to compact; another model would get the same context.
+		if (isContextOverflow(message) || !run.errors.models.has(modelKey(message.provider, message.model))) return;
+		const snapshot = loadRankedSnapshot(ctx);
+		if (!snapshot || !pickRow(snapshot, run.errors)) return;
+		return {
+			entries: [...event.entries, { type: "context_edit", targetId: last.sourceEntry.id, replacement: null }],
+			continue: true,
+		};
 	});
 
 	// The routed model is shown only while router/auto is selected. Explyt's own
 	// model-fallback extension shares this key, so enable only one of the two.
 	pi.on("model_select", (event, ctx) => {
-		if (event.model.provider === "router" && event.model.id === "auto") return;
+		if (isAutoModel(event.model.provider, event.model.id)) return;
 		ctx.ui.setStatus(FALLBACK_STATUS_KEY, undefined);
 	});
 	pi.on("session_start", (_event, ctx) => {

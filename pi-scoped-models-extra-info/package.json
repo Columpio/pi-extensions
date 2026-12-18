@@ -15,6 +15,9 @@
     "url": "https://github.com/kdejaeger/pi-scoped-models-extra-info/issues"
   },
   "homepage": "https://github.com/kdejaeger/pi-scoped-models-extra-info#readme",
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\""
+  },
   "pi": {
     "extensions": [
       "index.ts"

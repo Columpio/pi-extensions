@@ -16,7 +16,7 @@ The screenshot is the original's and shows its table; the columns of this fork d
 - **Model switching** — press Enter on any row to switch to that model
 - **All reasoning levels by default** — one row per model per supported reasoning level (Reasoning column); Enter switches both model and reasoning level. Press `r` to collapse to the session's current level only
 - **Recent-error highlighting** — rows whose model returned an error in any session within the last hour are shown in red (read from the session JSONL logs). A "No provider is currently available" (503 capacity) error marks the whole sub-provider on the same gateway, e.g. all `o/OpenAI/*` when `o/OpenAI/gpt-6.1-terra` hits it (other gateways stay unaffected). Press `e` to hide all red rows
-- **Auto fallback (`router/auto`)** — a virtual model that routes every user request to the top healthy row of this table (model + reasoning). On retry after an error it picks the next healthy row, skipping the failed model; tool continuations stay on the current model (prompt cache). Recovered models (errors older than 1 h) become eligible again. Select via `/model` → `router/auto`. While it is selected, the terminal status bar shows the model and reasoning level of the latest request as `⚠ fallback o/OpenAI/gpt-6.2-astra · high` in place of `router/auto` (it uses Explyt's `fallback` status slot, which its built-in model-fallback extension shares — enable only one of the two)
+- **Auto fallback (`router/auto`)** — a virtual model that routes every user request to the top healthy row of this table (model + reasoning). After a model error it sends the request again to the next healthy row, skipping every model that has failed since your last message; this covers errors the agent does not retry by itself, such as a model the gateway refuses, and stops only when every model has failed or the context is too long. Tool continuations stay on the current model (prompt cache). Recovered models (errors older than 1 h) become eligible again. Select via `/model` → `router/auto`. While it is selected, the terminal status bar shows the model and reasoning level of the latest request as `⚠ fallback o/OpenAI/gpt-6.2-astra · high` in place of `router/auto` (it uses Explyt's `fallback` status slot, which its built-in model-fallback extension shares — enable only one of the two)
 - **Keyboard navigation** — `↑↓/jk` to move, `Home`/`End` to jump, `q/Esc` to close
 - **Optional AA index** — per-thinking-level [Artificial Analysis](https://artificialanalysis.ai) Intelligence Index (if a key is in `~/.explyt/secrets/artificial-analysis.key` or in `AA_API_KEY`); a level with no score shows an estimate bounded by the neighbouring levels
 
@@ -119,6 +119,7 @@ pi-scoped-models-extra-info/
 ├── index.ts              # Extension source
 ├── package.json          # Pi package manifest
 ├── screenshot.png        # Table screenshot
+├── test/                 # `npm test`: router/auto inside the installed agent's engine
 └── README.md             # This file
 ```
 

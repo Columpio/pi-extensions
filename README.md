@@ -86,7 +86,7 @@ the original.
 - A model that returned an error in any session during the last hour is shown in red; a provider
   capacity error marks every model of that provider on the same gateway.
 - Adds a virtual model `router/auto` that sends each of your requests to the top healthy row and
-  moves to the next one on a retry; tool calls within a request stay on the same model.
+  moves to the next one after a model error; tool calls within a request stay on the same model.
 - Works without a key, with `—` in the index column. With a key, the catalog is fetched again only
   when a model it has not seen appears.
 
